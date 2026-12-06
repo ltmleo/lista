@@ -126,3 +126,9 @@ it('aspas tipográficas legítimas dentro do texto são preservadas', () => {
   const r = parseSmartResponse('{"top5":[{"nome":"Modelo “XL”"}]}', 'x')
   expect(r.products[0].name).toBe('Modelo “XL”')
 })
+
+it('prompt pede JSON minificado em uma linha e textos curtos', () => {
+  const p = buildPrompt('x', '')
+  expect(p).toMatch(/UMA ÚNICA LINHA/)
+  expect(p).toMatch(/no máximo 15 palavras/)
+})

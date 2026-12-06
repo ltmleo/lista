@@ -26,35 +26,27 @@ export interface SmartResult {
 
 export class SmartParseError extends Error {}
 
+const FORMAT = `{"criterios":["..."],"top5":[{"posicao":1,"nome":"Marca Modelo","preco":"R$ 0,00","loja":"Loja","link":"https://...","porque":"...","destaques":["...","..."],"atencao":"..."}]}`
+
+const RULES = `Regras de formato (importante, a resposta será colada num app pelo celular):
+- Responda APENAS com um bloco de código JSON em UMA ÚNICA LINHA (minificado, sem quebras e sem indentação), sem texto antes ou depois.
+- "porque" com no máximo 15 palavras; no máximo 2 "destaques" de até 4 palavras; "atencao" com até 8 palavras.
+- Não use aspas duplas dentro dos textos.
+Formato:
+\`\`\`json
+${FORMAT}
+\`\`\``
+
 export function buildPrompt(product: string, context: string): string {
   const ctx = context.trim()
   return `Você é um consultor de compras independente. Monte um TOP 5 de "${product.trim()}" para comprar no Brasil hoje.
-${ctx ? `\nContexto de quem vai comprar: ${ctx}\n` : ''}
-Instruções:
-1. Antes do ranking, liste de 3 a 6 critérios que mais importam ao avaliar esse tipo de produto.
-2. Para cada produto informe: modelo exato, preço aproximado em R$, loja, link direto para a página do produto em uma loja brasileira confiável (ex.: loja oficial, Amazon, Mercado Livre, Magalu, Kabum), por que ele está no top 5, até 3 destaques e 1 ponto de atenção.
-3. Se você não tiver acesso à internet agora, deixe claro no campo "preco" que é estimativa e use o link de busca da loja.
-4. Ordene do melhor custo-benefício para o contexto acima (posição 1 = melhor escolha).
-5. Seja breve: "porque" com no máximo 20 palavras, destaques com no máximo 4 palavras cada. Não use aspas duplas dentro dos textos.
+${ctx ? `Contexto de quem vai comprar: ${ctx}\n` : ''}
+1. Liste de 3 a 5 critérios curtos que mais importam ao avaliar esse tipo de produto.
+2. Para cada produto: modelo exato, preço aproximado em R$, loja, link direto da página do produto em loja brasileira confiável (loja oficial, Amazon, Mercado Livre, Magalu, Kabum), por que está no top 5, destaques e 1 ponto de atenção.
+3. Sem acesso à internet agora? Escreva "estimativa" no preço e use o link de busca da loja.
+4. Posição 1 = melhor escolha para o contexto.
 
-Responda APENAS com um bloco de código JSON, sem texto fora dele, exatamente neste formato:
-\`\`\`json
-{
-  "criterios": ["..."],
-  "top5": [
-    {
-      "posicao": 1,
-      "nome": "Marca Modelo",
-      "preco": "R$ 0,00",
-      "loja": "Nome da loja",
-      "link": "https://...",
-      "porque": "Por que está no top 5, em 1 ou 2 frases",
-      "destaques": ["...", "..."],
-      "atencao": "Ponto de atenção"
-    }
-  ]
-}
-\`\`\``
+${RULES}`
 }
 
 export const AI_TARGETS = [

@@ -20,6 +20,8 @@ export interface SmartResult {
   products: SmartProduct[]
   by: string
   at: number
+  /** a resposta colada estava cortada; só os produtos completos foram aproveitados */
+  partial?: boolean
 }
 
 export class SmartParseError extends Error {}
@@ -33,6 +35,7 @@ Instruções:
 2. Para cada produto informe: modelo exato, preço aproximado em R$, loja, link direto para a página do produto em uma loja brasileira confiável (ex.: loja oficial, Amazon, Mercado Livre, Magalu, Kabum), por que ele está no top 5, até 3 destaques e 1 ponto de atenção.
 3. Se você não tiver acesso à internet agora, deixe claro no campo "preco" que é estimativa e use o link de busca da loja.
 4. Ordene do melhor custo-benefício para o contexto acima (posição 1 = melhor escolha).
+5. Seja breve: "porque" com no máximo 20 palavras, destaques com no máximo 4 palavras cada. Não use aspas duplas dentro dos textos.
 
 Responda APENAS com um bloco de código JSON, sem texto fora dele, exatamente neste formato:
 \`\`\`json
@@ -74,20 +77,73 @@ export function safeUrl(raw: unknown): string | null {
   }
 }
 
-function extractJson(text: string): unknown {
-  const fenced = [...text.matchAll(/```(?:json|JSON)?\s*([\s\S]*?)```/g)].map((m) => m[1])
+/**
+ * Fecha um JSON cortado no meio: descarta o trecho incompleto do fim e fecha
+ * colchetes/chaves abertos. Tenta a partir do último fechamento válido.
+ */
+export function repairTruncatedJson(src: string): unknown {
+  const start = src.search(/[[{]/)
+  if (start < 0) return null
+  const s = src.slice(start)
+  const stack: string[] = []
+  const cuts: { pos: number; open: string[] }[] = []
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') inStr = true
+    else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']')
+    else if (c === '}' || c === ']') {
+      stack.pop()
+      cuts.push({ pos: i + 1, open: [...stack] })
+      if (!stack.length) break
+    }
+  }
+  for (let k = cuts.length - 1; k >= 0; k--) {
+    const { pos, open } = cuts[k]
+    const candidate = s.slice(0, pos).replace(/,\s*$/, '') + open.reverse().join('')
+    try {
+      return JSON.parse(cleanJson(candidate))
+    } catch {
+      /* tenta um corte anterior */
+    }
+  }
+  return null
+}
+
+const cleanJson = (c: string) =>
+  c
+    .replace(/[“”]/g, '"')
+    .replace(/\u00a0/g, ' ')
+    .replace(/,\s*([}\]])/g, '$1')
+
+function extractJson(text: string): { data: unknown; partial: boolean } {
+  // ``` sem fechamento (resposta cortada) também conta
+  const fenced = [...text.matchAll(/```(?:json|JSON)?\s*([\s\S]*?)(?:```|$)/g)].map((m) => m[1])
   const candidates = [...fenced, text.trim()]
   const first = text.indexOf('{')
   const last = text.lastIndexOf('}')
   if (first >= 0 && last > first) candidates.push(text.slice(first, last + 1))
   for (const c of candidates) {
-    try {
-      return JSON.parse(c.replace(/[“”]/g, '"').replace(/,\s*([}\]])/g, '$1'))
-    } catch {
-      /* tenta o próximo */
+    for (const v of [c, cleanJson(c)]) {
+      try {
+        return { data: JSON.parse(v), partial: false }
+      } catch {
+        /* tenta o próximo */
+      }
     }
   }
-  return null
+  for (const c of [...fenced, text]) {
+    const data = repairTruncatedJson(c)
+    if (data) return { data, partial: true }
+  }
+  return { data: null, partial: false }
 }
 
 const pick = (o: Record<string, unknown>, keys: string[]): unknown => {
@@ -108,7 +164,7 @@ const normKeys = (o: unknown): Record<string, unknown> =>
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 
 export function parseSmartResponse(text: string, by: string): SmartResult {
-  const data = extractJson(text)
+  const { data, partial } = extractJson(text)
   let root = normKeys(data)
   let list: unknown = Array.isArray(data) ? data : pick(root, ['top5', 'top_5', 'produtos', 'products', 'ranking', 'itens', 'items'])
   if (!Array.isArray(list)) {
@@ -144,5 +200,6 @@ export function parseSmartResponse(text: string, by: string): SmartResult {
     products: products.slice(0, 5).map((p, i) => ({ ...p, rank: i + 1 })),
     by,
     at: Date.now(),
+    ...(partial && { partial: true }),
   }
 }

@@ -86,3 +86,43 @@ describe('comentários e smart no modelo', () => {
     expect(getItems(a)[0].comments!.map((c) => c.text).sort()).toEqual(['de A', 'de B'])
   })
 })
+
+describe('resposta cortada', () => {
+  const full = {
+    criterios: ['A', 'B'],
+    top5: [1, 2, 3, 4, 5].map((n) => ({ posicao: n, nome: `Produto ${n}`, preco: `R$ ${n}00`, link: `https://x.com/${n}`, porque: 'bom', destaques: ['x', 'y'] })),
+  }
+  const json = JSON.stringify(full, null, 2)
+
+  it('recupera os produtos completos quando o texto é cortado no meio', () => {
+    const cut = '```json\n' + json.slice(0, json.indexOf('Produto 4') + 5) // corta dentro do 4º
+    const r = parseSmartResponse(cut, 'x')
+    expect(r.partial).toBe(true)
+    expect(r.products.map((p) => p.name)).toEqual(['Produto 1', 'Produto 2', 'Produto 3'])
+    expect(r.criteria).toEqual(['A', 'B'])
+  })
+
+  it('corte logo após uma lista interna mantém o produto com o que veio', () => {
+    const cut = json.slice(0, json.indexOf(']', json.indexOf('Produto 2')) + 1)
+    const r = parseSmartResponse(cut, 'x')
+    expect(r.products.map((p) => p.name)).toEqual(['Produto 1', 'Produto 2'])
+  })
+
+  it('resposta completa não é marcada como parcial', () => {
+    expect(parseSmartResponse('```json\n' + json + '\n```', 'x').partial).toBeUndefined()
+  })
+
+  it('aspas tipográficas e espaço não separável (cópia do app no celular)', () => {
+    const mobile = json.replace(/"/g, (_m, i) => (i % 2 ? '“' : '”')).replace(/ /g, ' ')
+    expect(parseSmartResponse(mobile, 'x').products).toHaveLength(5)
+  })
+
+  it('corte antes do primeiro produto completo dá erro explicativo', () => {
+    expect(() => parseSmartResponse(json.slice(0, json.indexOf('Produto 1')), 'x')).toThrow(SmartParseError)
+  })
+})
+
+it('aspas tipográficas legítimas dentro do texto são preservadas', () => {
+  const r = parseSmartResponse('{"top5":[{"nome":"Modelo “XL”"}]}', 'x')
+  expect(r.products[0].name).toBe('Modelo “XL”')
+})

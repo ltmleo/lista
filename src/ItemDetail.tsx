@@ -5,6 +5,9 @@ import { Icon } from './icons'
 import { AI_TARGETS, buildPrompt, parseSmartResponse, SmartParseError, type SmartResult } from './smart'
 import { copyText, relTime, toast } from './ui'
 
+/** Texto colado que parece a resposta da IA (e não um contexto curto). */
+const looksLikeAnswer = (t: string) => t.length > 300 || (/[{[]/.test(t) && /"(top5|nome|produtos|criterios)"/i.test(t))
+
 interface Props {
   doc: Y.Doc
   item: Item | undefined
@@ -37,6 +40,7 @@ function Detail({ doc, item, statuses, canEdit, me, onBack }: Props & { item: It
   const [status, setStatus] = useState(item.status)
   const [smart, setSmart] = useState(item.kind === 'smart')
   const [context, setContext] = useState(item.context ?? '')
+  const [answer, setAnswer] = useState('')
 
   const dirty =
     text.trim() !== item.text ||
@@ -132,6 +136,21 @@ function Detail({ doc, item, statuses, canEdit, me, onBack }: Props & { item: It
                   value={context}
                   placeholder="Ex.: até R$ 600, para 4 pessoas, fácil de limpar"
                   onInput={(e) => setContext(e.currentTarget.value)}
+                  onPaste={(e) => {
+                    // resposta da IA colada no campo errado: desvia para "Cole a resposta"
+                    const t = e.clipboardData?.getData('text') ?? ''
+                    if (!looksLikeAnswer(t)) return
+                    e.preventDefault()
+                    if (item.kind !== 'smart') {
+                      toast('Salve o item primeiro e cole a resposta no passo 2')
+                      return
+                    }
+                    setAnswer(t)
+                    toast('Resposta movida para o campo certo')
+                    requestAnimationFrame(() =>
+                      document.getElementById('smart-answer')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                    )
+                  }}
                 />
               </label>
             )}
@@ -177,7 +196,15 @@ function Detail({ doc, item, statuses, canEdit, me, onBack }: Props & { item: It
       </section>
 
       {item.kind === 'smart' && (
-        <SmartPanel doc={doc} item={item} canEdit={canEdit} me={me} dirty={dirty} />
+        <SmartPanel
+          doc={doc}
+          item={item}
+          canEdit={canEdit}
+          me={me}
+          dirty={dirty}
+          answer={answer}
+          setAnswer={setAnswer}
+        />
       )}
 
       <Comments doc={doc} item={item} canEdit={canEdit} me={me} />
@@ -187,10 +214,13 @@ function Detail({ doc, item, statuses, canEdit, me, onBack }: Props & { item: It
 
 // ---------------- Smart item ----------------
 
-function SmartPanel(props: { doc: Y.Doc; item: Item; canEdit: boolean; me: string; dirty: boolean }) {
+type AnswerState = { answer: string; setAnswer: (v: string) => void }
+
+function SmartPanel(props: { doc: Y.Doc; item: Item; canEdit: boolean; me: string; dirty: boolean } & AnswerState) {
   const { item } = props
   const [redo, setRedo] = useState(false)
-  const showSteps = props.canEdit && (!item.result || redo)
+  // uma resposta desviada do campo Contexto também abre os passos
+  const showSteps = props.canEdit && (!item.result || redo || !!props.answer)
 
   return (
     <section class="section">
@@ -201,8 +231,18 @@ function SmartPanel(props: { doc: Y.Doc; item: Item; canEdit: boolean; me: strin
       {showSteps && (
         <SmartSteps
           {...props}
-          onSaved={() => setRedo(false)}
-          onCancel={item.result ? () => setRedo(false) : undefined}
+          onSaved={() => {
+            setRedo(false)
+            props.setAnswer('')
+          }}
+          onCancel={
+            item.result
+              ? () => {
+                  setRedo(false)
+                  props.setAnswer('')
+                }
+              : undefined
+          }
         />
       )}
 
@@ -233,15 +273,27 @@ function SmartPanel(props: { doc: Y.Doc; item: Item; canEdit: boolean; me: strin
   )
 }
 
-function SmartSteps(props: {
-  doc: Y.Doc
-  item: Item
-  me: string
-  dirty: boolean
-  onSaved: () => void
-  onCancel?: () => void
-}) {
-  const [answer, setAnswer] = useState('')
+function SmartSteps(
+  props: {
+    doc: Y.Doc
+    item: Item
+    me: string
+    dirty: boolean
+    onSaved: () => void
+    onCancel?: () => void
+  } & AnswerState,
+) {
+  const { answer, setAnswer } = props
+
+  async function pasteFromClipboard() {
+    try {
+      const t = await navigator.clipboard.readText()
+      if (!t.trim()) toast('A área de transferência está vazia')
+      else setAnswer(t)
+    } catch {
+      toast('Sem permissão para colar: toque e segure no campo abaixo')
+    }
+  }
   const prompt = buildPrompt(props.item.text, props.item.context ?? '')
   const parsed = useMemo(() => {
     if (!answer.trim()) return null
@@ -274,17 +326,27 @@ function SmartSteps(props: {
           </details>
         </li>
         <li>
-          <strong>Cole a resposta aqui</strong>
+          <strong>Traga a resposta de volta</strong>
+          <p class="muted small">Na sua IA, copie a resposta inteira (ou só o bloco de código) e toque em Colar resposta.</p>
+          <button class="btn" onClick={() => void pasteFromClipboard()}>
+            <Icon name="paste" size={18} /> Colar resposta
+          </button>
           <textarea
+            id="smart-answer"
             rows={5}
             value={answer}
-            placeholder="Cole a resposta completa da IA (com o bloco JSON)"
+            placeholder="…ou cole aqui manualmente"
             onInput={(e) => setAnswer(e.currentTarget.value)}
           />
+          {answer && (
+            <p class="muted small">{answer.length.toLocaleString('pt-BR')} caracteres colados</p>
+          )}
           {parsed instanceof Error && <pre class="error-box">{parsed.message}</pre>}
           {parsed && !(parsed instanceof Error) && (
-            <p class="muted small">
-              <Icon name="check" size={14} /> {parsed.products.length} produtos reconhecidos
+            <p class={`small ${parsed.partial ? 'warn' : 'muted'}`}>
+              <Icon name={parsed.partial ? 'alert' : 'check'} size={14} /> {parsed.products.length}{' '}
+              {parsed.products.length === 1 ? 'produto reconhecido' : 'produtos reconhecidos'}
+              {parsed.partial && ' — a resposta parece cortada; dá para salvar assim ou copiar de novo'}
             </p>
           )}
         </li>
@@ -391,7 +453,8 @@ export function SmartResultView({ result }: { result: SmartResult }) {
         ))}
       </ol>
       <p class="muted small">
-        Pesquisado por {result.by} · {relTime(result.at)}. Preços e links vêm da IA: confira antes de comprar.
+        Pesquisado por {result.by} · {relTime(result.at)}.
+        {result.partial && ' Resposta veio incompleta.'} Preços e links vêm da IA: confira antes de comprar.
       </p>
     </div>
   )

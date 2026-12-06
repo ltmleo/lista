@@ -1,5 +1,6 @@
 /** Modelo de dados da lista sobre Yjs (CRDT: edições concorrentes mesclam sem conflito). */
 import * as Y from 'yjs'
+import type { SmartResult } from './smart'
 
 export interface Status {
   id: string
@@ -9,31 +10,45 @@ export interface Status {
   final: boolean
 }
 
+export interface Comment {
+  id: string
+  text: string
+  by: string
+  at: number
+}
+
 export interface Item {
   id: string
   text: string
   status: string
   by: string
   at: number
+  kind?: 'smart'
+  /** smart item: contexto para a pesquisa (orçamento, uso…) */
+  context?: string
+  result?: SmartResult | null
+  comments?: Comment[]
 }
 
-export const COLORS = ['#64748b', '#3b82f6', '#f59e0b', '#ef4444', '#22c55e', '#a855f7', '#ec4899', '#14b8a6']
+export type ItemPatch = Partial<Pick<Item, 'text' | 'status' | 'kind' | 'context' | 'result'>>
+
+export const COLORS = ['#78716c', '#2563eb', '#c2410c', '#b91c1c', '#15803d', '#7c3aed', '#be185d', '#0f766e']
 
 export const PRESETS: Record<'simples' | 'kanban', { name: string; statuses: Status[] }> = {
   simples: {
     name: 'A fazer / Feito',
     statuses: [
-      { id: 'todo', label: 'A fazer', color: '#64748b', final: false },
-      { id: 'done', label: 'Feito', color: '#22c55e', final: true },
+      { id: 'todo', label: 'A fazer', color: '#78716c', final: false },
+      { id: 'done', label: 'Feito', color: '#15803d', final: true },
     ],
   },
   kanban: {
     name: 'A fazer / Fazendo / Atenção / Feito',
     statuses: [
-      { id: 'todo', label: 'A fazer', color: '#64748b', final: false },
-      { id: 'doing', label: 'Fazendo', color: '#3b82f6', final: false },
-      { id: 'attention', label: 'Atenção', color: '#f59e0b', final: false },
-      { id: 'done', label: 'Feito', color: '#22c55e', final: true },
+      { id: 'todo', label: 'A fazer', color: '#78716c', final: false },
+      { id: 'doing', label: 'Fazendo', color: '#2563eb', final: false },
+      { id: 'attention', label: 'Atenção', color: '#c2410c', final: false },
+      { id: 'done', label: 'Feito', color: '#15803d', final: true },
     ],
   },
 }
@@ -65,9 +80,20 @@ export function initDoc(doc: Y.Doc, title: string, statuses: Status[]) {
 
 export const setTitle = (doc: Y.Doc, title: string) => meta(doc).set('title', title)
 
-export function addItems(doc: Y.Doc, items: { text: string; status: string }[], by: string) {
+export function addItems(
+  doc: Y.Doc,
+  items: { text: string; status: string; kind?: 'smart' }[],
+  by: string,
+): string[] {
   const at = Date.now()
-  itemArr(doc).push(items.map((i) => toMap({ id: uid(), text: i.text, status: i.status, by, at })))
+  const maps = items.map((i) => {
+    const m = toMap({ id: uid(), text: i.text, status: i.status, by, at, ...(i.kind && { kind: i.kind }) })
+    // cria o array de comentários junto com o item: evita duas instâncias concorrentes depois
+    m.set('comments', new Y.Array())
+    return m
+  })
+  itemArr(doc).push(maps)
+  return maps.map((m) => m.get('id') as string)
 }
 
 function findItem(doc: Y.Doc, id: string): [number, Y.Map<unknown>] | null {
@@ -76,11 +102,14 @@ function findItem(doc: Y.Doc, id: string): [number, Y.Map<unknown>] | null {
   return null
 }
 
-export function updateItem(doc: Y.Doc, id: string, patch: Partial<Pick<Item, 'text' | 'status'>>, by: string) {
+export function updateItem(doc: Y.Doc, id: string, patch: ItemPatch, by: string) {
   const f = findItem(doc, id)
   if (!f) return
   doc.transact(() => {
-    for (const [k, v] of Object.entries(patch)) f[1].set(k, v)
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) f[1].delete(k)
+      else if (f[1].get(k) !== v) f[1].set(k, v)
+    }
     f[1].set('by', by)
     f[1].set('at', Date.now())
   })
@@ -89,6 +118,26 @@ export function updateItem(doc: Y.Doc, id: string, patch: Partial<Pick<Item, 'te
 export function removeItem(doc: Y.Doc, id: string) {
   const f = findItem(doc, id)
   if (f) itemArr(doc).delete(f[0], 1)
+}
+
+export function addComment(doc: Y.Doc, itemId: string, text: string, by: string) {
+  const f = findItem(doc, itemId)
+  if (!f) return
+  doc.transact(() => {
+    let arr = f[1].get('comments') as Y.Array<Comment> | undefined
+    if (!(arr instanceof Y.Array)) {
+      arr = new Y.Array<Comment>()
+      f[1].set('comments', arr)
+    }
+    arr.push([{ id: uid(), text, by, at: Date.now() }])
+  })
+}
+
+export function removeComment(doc: Y.Doc, itemId: string, commentId: string) {
+  const arr = findItem(doc, itemId)?.[1].get('comments')
+  if (!(arr instanceof Y.Array)) return
+  const idx = (arr.toArray() as Comment[]).findIndex((c) => c.id === commentId)
+  if (idx >= 0) arr.delete(idx, 1)
 }
 
 export function removeItemsByStatus(doc: Y.Doc, pred: (statusId: string) => boolean) {

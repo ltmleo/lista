@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
+import { Icon } from './icons'
 
 export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
   useEffect(() => {
@@ -13,7 +14,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
         <div class="sheet-head">
           <h2>{props.title}</h2>
           <button class="icon-btn" aria-label="Fechar" onClick={props.onClose}>
-            ✕
+            <Icon name="x" />
           </button>
         </div>
         <div class="sheet-body">{props.children}</div>
@@ -32,7 +33,11 @@ export function Avatar(props: { name: string; color: string; viewer?: boolean; t
   return (
     <span class="avatar" style={{ background: props.color }} title={props.title ?? props.name}>
       {initials || '?'}
-      {props.viewer && <span class="avatar-badge" aria-label="somente leitura">👁</span>}
+      {props.viewer && (
+        <span class="avatar-badge">
+          <Icon name="eye" size={10} label="somente leitura" />
+        </span>
+      )}
     </span>
   )
 }

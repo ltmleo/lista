@@ -9,6 +9,9 @@ Quem tem o link participa, no estilo das salas de planning poker.
 - **Presença**: mostra quem está com a lista aberta agora e o papel de cada um.
 - **Status por lista**: modelo `A fazer / Feito`, `A fazer / Fazendo / Atenção / Feito` ou status personalizados (nome, cor, ordem e se "conclui"). Dá para mudar depois; itens de status removidos são remapeados.
 - **Importar texto** em qualquer formato: uma linha por item, marcadores, checklist (`[ ]`/`[x]`/✅), riscado (`~~x~~`), exportação do WhatsApp, linha única com vírgulas, CSV com cabeçalho e JSON. Mostra prévia antes de adicionar e remove duplicados. Se nada for reconhecido, explica os formatos aceitos.
+- **Detalhe do item**: tocar no item abre a tela dele. Editar e excluir ficam só ali, e nada é gravado sem tocar em **Salvar**. O círculo de status continua sendo o atalho rápido na lista.
+- **Comentários** por item (editores comentam; leitores veem).
+- **Smart item (Top 5)**: gera um prompt para a IA de quem está usando (copiar, ou abrir direto no ChatGPT/Claude). A resposta colada de volta vira um Top 5 visível para todos: critérios do que avaliar, preço, loja com link, por que está no Top 5, destaques e ponto de atenção. Só links `http(s)` são aceitos.
 - **Exportar** como texto (que o importador lê de volta).
 - **PWA** instalável. **Offline = só consulta** (a edição volta com a internet).
 

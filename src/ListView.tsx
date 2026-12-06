@@ -6,7 +6,6 @@ import {
   getItems,
   getStatuses,
   getTitle,
-  removeItem,
   removeItemsByStatus,
   setTitle,
   toText,
@@ -15,13 +14,15 @@ import {
   type Status,
 } from './doc'
 import { ParsePreview } from './Home'
+import { Icon } from './icons'
+import { ItemDetail } from './ItemDetail'
 import { norm, ParseError, parseList } from './parser'
 import type { Me } from './prefs'
 import { ListSession } from './sync'
 import { StatusEditor } from './StatusEditor'
 import { Avatar, copyText, relTime, shareOrCopy, Sheet, toast } from './ui'
 
-type SheetKind = 'share' | 'menu' | 'import' | 'statuses' | 'me' | 'people' | { item: string } | null
+type SheetKind = 'share' | 'menu' | 'import' | 'statuses' | 'me' | 'people' | 'rename' | { item: string } | null
 
 function useSession(token: string, me: Me) {
   const [session, setSession] = useState<ListSession | null>(null)
@@ -52,21 +53,22 @@ function useSession(token: string, me: Me) {
   return { session, error }
 }
 
-export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }) {
+let openedFromList = false
+
+export function ListView(props: { token: string; itemId: string | null; me: Me; onMe: (m: Me) => void }) {
   const { session, error } = useSession(props.token, props.me)
   const [sheet, setSheet] = useState<SheetKind>(null)
   const [filter, setFilter] = useState<string | null>(null)
   const [hideDone, setHideDone] = useState(false)
-  const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [smartMode, setSmartMode] = useState(false)
   const [importText, setImportText] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
-  const editText = useRef('')
 
   if (error)
     return (
       <main class="page center">
-        <div class="card">
+        <div class="stack">
           <p class="error">{error}</p>
           <button class="btn" onClick={() => go('/')}>
             Voltar
@@ -79,11 +81,31 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
   const doc = session.doc
   const statuses = getStatuses(doc)
   const items = getItems(doc)
+  const canEdit = session.canEdit
+  const name = props.me.name
+
+  if (props.itemId) {
+    return (
+      <ItemDetail
+        doc={doc}
+        item={items.find((i) => i.id === props.itemId)}
+        statuses={statuses}
+        canEdit={canEdit}
+        me={name}
+        onBack={() => {
+          if (openedFromList) {
+            openedFromList = false
+            history.back()
+          } else location.replace(`#/l/${props.token}`)
+        }}
+      />
+    )
+  }
+
   const title = getTitle(doc)
   const byId = new Map(statuses.map((s) => [s.id, s]))
   const finalIds = new Set(statuses.filter((s) => s.final).map((s) => s.id))
   const done = items.filter((i) => finalIds.has(i.status)).length
-  const canEdit = session.canEdit
   const isEditor = session.keys.role === 'editor'
   const people = session.participants()
 
@@ -93,15 +115,21 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
     // concluídos descem, o resto mantém a ordem de inserção
     .sort((a, b) => Number(finalIds.has(a.status)) - Number(finalIds.has(b.status)))
 
-  const name = props.me.name
+  const openItem = (id: string) => {
+    openedFromList = true
+    go(`/l/${props.token}/i/${id}`)
+  }
 
   function add(e: Event) {
     e.preventDefault()
     const text = draft.trim()
     if (!text || !canEdit) return
-    addItems(doc, [{ text, status: statuses[0].id }], name)
+    const [id] = addItems(doc, [{ text, status: statuses[0].id, ...(smartMode && { kind: 'smart' as const }) }], name)
     setDraft('')
-    inputRef.current?.focus()
+    if (smartMode) {
+      setSmartMode(false)
+      openItem(id)
+    } else inputRef.current?.focus()
   }
 
   function onStatusTap(it: Item) {
@@ -112,89 +140,72 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
     } else setSheet({ item: it.id })
   }
 
-  function commitEdit(it: Item) {
-    const t = editText.current.trim()
-    setEditing(null)
-    if (!t) removeItem(doc, it.id)
-    else if (t !== it.text) updateItem(doc, it.id, { text: t }, name)
-  }
-
   const conn = !session.online
     ? { cls: 'off', label: 'Offline · só consulta' }
     : session.peers === 0
-      ? { cls: 'idle', label: 'Ninguém mais online' }
+      ? { cls: 'idle', label: 'Só você agora' }
       : { cls: 'on', label: `${session.peers + 1} online` }
 
   return (
-    <main class="page list-page">
+    <main class={`page list-page ${canEdit ? 'with-bar' : ''}`}>
       <header class="topbar sticky">
         <button class="icon-btn" aria-label="Voltar" onClick={() => go('/')}>
-          ←
+          <Icon name="back" />
         </button>
         <div class="title-wrap">
-          <h1
-            class="list-title ellipsis"
-            onClick={() => {
-              if (!canEdit) return
-              const t = window.prompt('Nome da lista', title)
-              if (t?.trim()) setTitle(doc, t.trim().slice(0, 80))
-            }}
-          >
-            {title || (session.hasData ? 'Lista sem nome' : 'Sincronizando…')}
-          </h1>
-          <div class="small muted">
-            {done}/{items.length} concluídos
+          <h1 class="list-title ellipsis">{title || (session.hasData ? 'Lista sem nome' : 'Sincronizando…')}</h1>
+          <div class="sub">
+            {done} de {items.length} concluídos
           </div>
         </div>
         <button class="icon-btn" aria-label="Compartilhar" onClick={() => setSheet('share')}>
-          ⤴
+          <Icon name="share" />
         </button>
         <button class="icon-btn" aria-label="Mais opções" onClick={() => setSheet('menu')}>
-          ⋯
+          <Icon name="more" />
         </button>
       </header>
 
       <button class="presence" onClick={() => setSheet('people')} aria-label="Quem está na lista">
         <span class="avatars">
-          {people.slice(0, 6).map((p) => (
+          {people.slice(0, 5).map((p) => (
             <Avatar key={p.id} name={p.name} color={p.color} viewer={p.role === 'viewer'} />
           ))}
-          {people.length > 6 && <span class="avatar more">+{people.length - 6}</span>}
+          {people.length > 5 && <span class="avatar more">+{people.length - 5}</span>}
         </span>
         <span class={`conn ${conn.cls}`}>
-          <i />
+          {conn.cls === 'off' ? <Icon name="wifiOff" size={14} /> : <i />}
           {conn.label}
         </span>
       </button>
 
-      {!isEditor && <div class="banner">👁 Você está no modo leitura</div>}
-      {isEditor && !session.online && <div class="banner warn">Sem conexão — edição volta quando a internet voltar</div>}
+      {!isEditor && (
+        <p class="note">
+          <Icon name="eye" size={16} /> Somente leitura
+        </p>
+      )}
+      {isEditor && !session.online && <p class="note warn">Sem conexão. A edição volta quando a internet voltar.</p>}
       {!session.hasData && (
-        <div class="banner">
-          Aguardando alguém da lista ficar online para sincronizar. Mantenha esta tela aberta.
-        </div>
+        <p class="note">Aguardando alguém da lista ficar online para sincronizar. Mantenha esta tela aberta.</p>
       )}
 
       {items.length > 0 && (
-        <nav class="chips" aria-label="Filtrar por status">
-          <button class={`chip ${filter === null ? 'on' : ''}`} onClick={() => setFilter(null)}>
-            Todos <b>{items.length}</b>
+        <nav class="filters" aria-label="Filtrar por status">
+          <button class={filter === null ? 'on' : ''} onClick={() => setFilter(null)}>
+            Todos <span>{items.length}</span>
           </button>
-          {statuses.map((s) => {
-            const n = items.filter((i) => i.status === s.id).length
-            return (
-              <button
-                key={s.id}
-                class={`chip ${filter === s.id ? 'on' : ''}`}
-                style={{ '--c': s.color }}
-                onClick={() => setFilter(filter === s.id ? null : s.id)}
-              >
-                <i class="dot" />
-                {s.label} <b>{n}</b>
-              </button>
-            )
-          })}
-          <label class="chip toggle">
+          {statuses.map((s) => (
+            <button
+              key={s.id}
+              class={filter === s.id ? 'on' : ''}
+              style={{ '--c': s.color }}
+              onClick={() => setFilter(filter === s.id ? null : s.id)}
+            >
+              <i class="dot" />
+              {s.label} <span>{items.filter((i) => i.status === s.id).length}</span>
+            </button>
+          ))}
+          <label class="hide-done">
             <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.currentTarget.checked)} />
             Ocultar concluídos
           </label>
@@ -205,67 +216,69 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
         {visible.map((it) => {
           const st = byId.get(it.status) ?? statuses[0]
           const isFinal = finalIds.has(it.status)
+          const nComments = it.comments?.length ?? 0
           return (
             <li key={it.id} class={`item ${isFinal ? 'final' : ''}`} style={{ '--c': st?.color }}>
               <button
                 class="status-btn"
                 disabled={!canEdit}
-                aria-label={`Status: ${st?.label}. Alterar`}
+                aria-label={`Status: ${st?.label}${canEdit ? '. Alterar' : ''}`}
                 onClick={() => onStatusTap(it)}
               >
-                {isFinal ? '✓' : ''}
+                {isFinal && <Icon name="check" size={14} />}
               </button>
-              {editing === it.id ? (
-                <input
-                  class="edit-input"
-                  autoFocus
-                  defaultValue={it.text}
-                  onInput={(e) => (editText.current = e.currentTarget.value)}
-                  onBlur={() => commitEdit(it)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur()
-                    if (e.key === 'Escape') setEditing(null)
-                  }}
-                />
-              ) : (
-                <div
-                  class="item-main"
-                  onClick={() => {
-                    if (!canEdit) return
-                    editText.current = it.text
-                    setEditing(it.id)
-                  }}
-                >
-                  <span class="item-text">{it.text}</span>
-                  <span class="item-meta">
-                    {statuses.length > 2 && <span class="st-label">{st?.label}</span>}
+              <button class="item-main" onClick={() => openItem(it.id)}>
+                <span class="item-text">{it.text}</span>
+                <span class="item-meta">
+                  {statuses.length > 2 && !isFinal && it.status !== statuses[0].id && (
+                    <span class="st-label">{st?.label}</span>
+                  )}
+                  {it.kind === 'smart' && (
+                    <span class={`meta-ic ${it.result ? 'ready' : ''}`} title={it.result ? 'Top 5 pronto' : 'Top 5 pendente'}>
+                      <Icon name="trophy" size={14} />
+                      {it.result ? 'Top 5' : 'pesquisar'}
+                    </span>
+                  )}
+                  {nComments > 0 && (
+                    <span class="meta-ic" title={`${nComments} comentários`}>
+                      <Icon name="comment" size={14} />
+                      {nComments}
+                    </span>
+                  )}
+                  <span>
                     {it.by} · {relTime(it.at)}
                   </span>
-                </div>
-              )}
-              {canEdit && editing !== it.id && (
-                <button class="icon-btn del" aria-label={`Remover ${it.text}`} onClick={() => removeItem(doc, it.id)}>
-                  ✕
-                </button>
-              )}
+                </span>
+              </button>
+              <Icon name="chevron" size={18} class="chev" />
             </li>
           )
         })}
       </ul>
       {session.hasData && !items.length && (
-        <p class="empty muted">{canEdit ? 'Lista vazia. Adicione itens abaixo ou importe um texto.' : 'Lista vazia.'}</p>
+        <p class="empty muted">{canEdit ? 'Lista vazia. Adicione itens abaixo ou cole um texto.' : 'Lista vazia.'}</p>
       )}
 
       {canEdit && (
-        <form class="add-bar" onSubmit={add}>
-          <button type="button" class="icon-btn" aria-label="Importar texto" onClick={() => setSheet('import')}>
-            📋
+        <form class={`add-bar ${smartMode ? 'smart' : ''}`} onSubmit={add}>
+          <button
+            type="button"
+            class={`icon-btn toggle ${smartMode ? 'on' : ''}`}
+            aria-pressed={smartMode}
+            aria-label="Smart item (Top 5)"
+            title="Smart item: pesquisa Top 5"
+            onClick={() => {
+              setSmartMode(!smartMode)
+              inputRef.current?.focus()
+            }}
+          >
+            <Icon name="trophy" />
           </button>
           <input
             ref={inputRef}
             value={draft}
             maxLength={300}
-            placeholder="Adicionar item"
+            placeholder={smartMode ? 'Produto para o Top 5 (ex.: air fryer)' : 'Adicionar item'}
             enterKeyHint="done"
             onInput={(e) => setDraft(e.currentTarget.value)}
             onPaste={(e) => {
@@ -277,8 +290,8 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
               }
             }}
           />
-          <button class="btn primary" disabled={!draft.trim()}>
-            +
+          <button class="btn primary add-btn" aria-label="Adicionar" disabled={!draft.trim()}>
+            <Icon name="plus" />
           </button>
         </form>
       )}
@@ -300,7 +313,7 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
                 >
                   <i class="dot" />
                   {s.label}
-                  {s.final && <span class="muted small"> · conclui</span>}
+                  {it?.status === s.id && <Icon name="check" size={18} class="push-right" />}
                 </button>
               )
             })}
@@ -308,9 +321,7 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
         </Sheet>
       )}
 
-      {sheet === 'share' && (
-        <ShareSheet session={session} title={title} onClose={() => setSheet(null)} />
-      )}
+      {sheet === 'share' && <ShareSheet session={session} title={title} onClose={() => setSheet(null)} />}
 
       {sheet === 'people' && (
         <Sheet title="Na lista agora" onClose={() => setSheet(null)}>
@@ -322,11 +333,11 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
                   {p.name}
                   {p.self && <span class="muted"> (você)</span>}
                 </span>
-                <span class="pill">{p.role === 'editor' ? 'editor' : 'leitor'}</span>
+                <span class="muted small">{p.role === 'editor' ? 'Editor' : 'Leitor'}</span>
               </li>
             ))}
           </ul>
-          <p class="muted small">Nomes são autodeclarados. Só aparecem pessoas com a lista aberta agora.</p>
+          <p class="muted small">Nomes são escolhidos por cada pessoa. Só aparece quem está com a lista aberta.</p>
         </Sheet>
       )}
 
@@ -348,12 +359,23 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
         />
       )}
 
+      {sheet === 'rename' && (
+        <RenameSheet
+          initial={title}
+          onClose={() => setSheet(null)}
+          onSave={(t) => {
+            setTitle(doc, t)
+            setSheet(null)
+          }}
+        />
+      )}
+
       {sheet === 'statuses' && (
         <StatusEditor doc={doc} statuses={statuses} items={items} onClose={() => setSheet(null)} />
       )}
 
       {sheet === 'me' && (
-        <Sheet title="Meu nome" onClose={() => setSheet(null)}>
+        <Sheet title="Seu nome" onClose={() => setSheet(null)}>
           <NameForm
             initial={props.me.name}
             cta="Salvar"
@@ -368,21 +390,38 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
       {sheet === 'menu' && (
         <Sheet title="Opções" onClose={() => setSheet(null)}>
           <div class="menu">
-            <button onClick={() => void copyText(toText(doc), 'Lista copiada como texto')}>📄 Copiar como texto</button>
-            {canEdit && <button onClick={() => setSheet('import')}>📋 Importar itens</button>}
-            {canEdit && <button onClick={() => setSheet('statuses')}>🏷 Configurar status</button>}
+            {canEdit && (
+              <button onClick={() => setSheet('rename')}>
+                <Icon name="text" /> Renomear lista
+              </button>
+            )}
+            {canEdit && (
+              <button onClick={() => setSheet('import')}>
+                <Icon name="paste" /> Colar itens
+              </button>
+            )}
+            {canEdit && (
+              <button onClick={() => setSheet('statuses')}>
+                <Icon name="sliders" /> Configurar status
+              </button>
+            )}
+            <button onClick={() => void copyText(toText(doc), 'Lista copiada como texto')}>
+              <Icon name="copy" /> Copiar como texto
+            </button>
             {canEdit && done > 0 && (
               <button
                 onClick={() => {
-                  if (!confirm(`Remover ${done} itens concluídos?`)) return
+                  if (!confirm(`Excluir ${done} itens concluídos?`)) return
                   removeItemsByStatus(doc, (s) => finalIds.has(s))
                   setSheet(null)
                 }}
               >
-                🧹 Remover concluídos
+                <Icon name="broom" /> Excluir concluídos
               </button>
             )}
-            <button onClick={() => setSheet('me')}>👤 Meu nome</button>
+            <button onClick={() => setSheet('me')}>
+              <Icon name="user" /> Seu nome
+            </button>
             <button
               class="danger"
               onClick={async () => {
@@ -391,12 +430,33 @@ export function ListView(props: { token: string; me: Me; onMe: (m: Me) => void }
                 go('/')
               }}
             >
-              🗑 Remover deste aparelho
+              <Icon name="trash" /> Remover deste aparelho
             </button>
           </div>
         </Sheet>
       )}
     </main>
+  )
+}
+
+function RenameSheet(props: { initial: string; onClose: () => void; onSave: (t: string) => void }) {
+  const [v, setV] = useState(props.initial)
+  const t = v.trim().slice(0, 80)
+  return (
+    <Sheet title="Renomear lista" onClose={props.onClose}>
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (t && t !== props.initial) props.onSave(t)
+        }}
+      >
+        <input autoFocus maxLength={80} value={v} onInput={(e) => setV(e.currentTarget.value)} />
+        <button class="btn primary" disabled={!t || t === props.initial}>
+          Salvar
+        </button>
+      </form>
+    </Sheet>
   )
 }
 

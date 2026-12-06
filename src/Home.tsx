@@ -19,7 +19,7 @@ export function Home(props: { me: Me; onMe: (m: Me) => void }) {
   }, [])
 
   return (
-    <main class="page">
+    <main class="page home-page">
       <header class="topbar">
         <h1 class="brand">Minhas listas</h1>
         <button class="icon-btn" aria-label="Meu nome" onClick={() => setSheet('me')}>
@@ -61,7 +61,7 @@ export function Home(props: { me: Me; onMe: (m: Me) => void }) {
           Abrir link
         </button>
         <button class="btn primary" onClick={() => setSheet('new')}>
-          + Nova lista
+          Nova lista
         </button>
       </div>
 

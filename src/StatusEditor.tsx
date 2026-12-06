@@ -2,6 +2,7 @@ import type * as Y from 'yjs'
 import { useState } from 'preact/hooks'
 import { presetStatuses } from './actions'
 import { COLORS, PRESETS, setStatuses, uid, type Item, type Status } from './doc'
+import { Icon } from './icons'
 import { Sheet, toast } from './ui'
 
 export function StatusEditor(props: { doc: Y.Doc; statuses: Status[]; items: Item[]; onClose: () => void }) {
@@ -75,10 +76,10 @@ export function StatusEditor(props: { doc: Y.Doc; statuses: Status[]; items: Ite
               </label>
               <div class="row tight">
                 <button class="icon-btn" aria-label="Subir" disabled={i === 0} onClick={() => move(i, -1)}>
-                  ↑
+                  <Icon name="chevron" size={18} class="rot-up" />
                 </button>
                 <button class="icon-btn" aria-label="Descer" disabled={i === draft.length - 1} onClick={() => move(i, 1)}>
-                  ↓
+                  <Icon name="chevron" size={18} class="rot-down" />
                 </button>
                 <button
                   class="icon-btn del"
@@ -86,7 +87,7 @@ export function StatusEditor(props: { doc: Y.Doc; statuses: Status[]; items: Ite
                   disabled={draft.length <= 1}
                   onClick={() => setDraft(draft.filter((_, j) => j !== i))}
                 >
-                  ✕
+                  <Icon name="trash" size={18} />
                 </button>
               </div>
               {count(s.id) > 0 && <span class="small muted count">{count(s.id)} {count(s.id) === 1 ? 'item' : 'itens'}</span>}
@@ -100,7 +101,7 @@ export function StatusEditor(props: { doc: Y.Doc; statuses: Status[]; items: Ite
             setDraft([...draft, { id: uid(), label: '', color: COLORS[draft.length % COLORS.length], final: false }])
           }
         >
-          + Novo status
+          Novo status
         </button>
 
         <p class="muted small">

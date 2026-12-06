@@ -57,20 +57,24 @@ export function App() {
   if (!me) {
     return (
       <main class="page center">
-        <div class="card welcome">
-          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={56} height={56} />
+        <div class="welcome">
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={44} height={44} />
           <h1>Lista</h1>
-          <p class="muted">Listas compartilhadas em tempo real. Sem cadastro: quem tem o link participa.</p>
+          <p class="muted">Listas compartilhadas. Sem cadastro: quem tem o link participa.</p>
           <NameForm onSave={setMe} />
         </div>
       </main>
     )
   }
 
-  const m = hash.match(/^#\/l\/([er][A-Za-z0-9_-]+)/)
+  const m = hash.match(/^#\/l\/([er][A-Za-z0-9_-]+)(?:\/i\/([A-Za-z0-9]+))?/)
   return (
     <>
-      {m ? <ListView key={m[1]} token={m[1]} me={me} onMe={setMe} /> : <Home me={me} onMe={setMe} />}
+      {m ? (
+        <ListView key={m[1]} token={m[1]} itemId={m[2] ?? null} me={me} onMe={setMe} />
+      ) : (
+        <Home me={me} onMe={setMe} />
+      )}
       <Toaster />
     </>
   )
